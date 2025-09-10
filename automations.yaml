@@ -1,0 +1,176 @@
+- id: '1705788075999'
+  alias: Couper ou réactiver le son
+  description: ''
+  trigger:
+  - platform: event
+    event_type: keyboard_remote_command_received
+    event_data:
+      device_name: flirc.tv flirc Keyboard
+      key_code: 113
+  condition: []
+  action:
+  - service: media_player.volume_mute
+    metadata: {}
+    data:
+      is_volume_muted: true
+    target:
+      device_id: 97abb7c74945ab1403aba5a3875815ab
+  mode: single
+- id: '1705788412223'
+  alias: Baisser le volume
+  description: ''
+  trigger:
+  - platform: event
+    event_type: keyboard_remote_command_received
+    event_data:
+      device_descriptor: /dev/input/by-id/usb-flirc.tv_flirc-event-kbd
+      key_code: 114
+  condition: []
+  action:
+  - target:
+      entity_id: media_player.denon_ceol
+    data:
+      volume_level: '{{ state_attr(''media_player.denon_ceol'', ''volume_level'')
+        - 0.02 }}'
+    enabled: true
+    action: media_player.volume_set
+  mode: single
+- id: '1705789087841'
+  alias: Augmenter le volume
+  description: ''
+  trigger:
+  - platform: event
+    event_type: keyboard_remote_command_received
+    event_data:
+      device_descriptor: /dev/input/by-id/usb-flirc.tv_flirc-event-kbd
+      key_code: 115
+  condition: []
+  action:
+  - target:
+      entity_id: media_player.denon_ceol
+    data:
+      volume_level: '{{ state_attr(''media_player.denon_ceol'', ''volume_level'')
+        + 0.02 }}'
+    enabled: true
+    action: media_player.volume_set
+  mode: single
+- id: '1756024183759'
+  alias: On/off chauffage
+  description: ''
+  triggers:
+  - domain: mqtt
+    device_id: c219dfcbd482c8d204c699ea85361fd8
+    type: action
+    subtype: single_center
+    trigger: device
+  conditions: []
+  actions:
+  - action: climate.toggle
+    metadata: {}
+    data: {}
+    target:
+      entity_id: climate.thermostat
+  mode: single
+- id: '1756905456272'
+  alias: Thermostat selon présence maison
+  description: Allume ou éteint le chauffage selon que quelqu'un est à la maison
+  triggers:
+  - entity_id: group.presence_maison
+    to: home
+    trigger: state
+  - entity_id: group.presence_maison
+    to: not_home
+    trigger: state
+  actions:
+  - choose:
+    - conditions:
+      - condition: state
+        entity_id: group.presence_maison
+        state: home
+      sequence:
+      - target:
+          entity_id: climate.thermostat
+        data:
+          hvac_mode: heat
+        action: climate.set_hvac_mode
+    - conditions:
+      - condition: state
+        entity_id: group.presence_maison
+        state: not_home
+      sequence:
+      - target:
+          entity_id: climate.thermostat
+        data:
+          hvac_mode: 'off'
+        action: climate.set_hvac_mode
+  mode: single
+- id: w100_update
+  alias: W100 Update
+  triggers:
+  - entity_id:
+    - sensor.aqara_climate_sensor_w100_pmtsd_from_w100_data
+    trigger: state
+  conditions:
+  - condition: template
+    value_template: '{% set bad = [''unknown'', ''unavailable'', ''none'', ''''] %}
+      {{ trigger.to_state.state not in bad and trigger.to_state.state != trigger.from_state.state
+      and not (trigger.from_state.state in bad and trigger.to_state.state not in bad)
+      }}'
+  actions:
+  - action: script.w100_to_pmtsd
+    data: {}
+  - action: script.pmtsd_to_ce
+    data: {}
+  - delay:
+      milliseconds: 500
+  - action: script.ce_to_pmtsd
+    data: {}
+  - action: script.pmtsd_to_w100
+    data: {}
+  mode: single
+- id: w100_pmtsd_request
+  alias: W100 PMTSD Request
+  description: ''
+  triggers:
+  - trigger: mqtt
+    topic: zigbee2mqtt/Aqara Climate Sensor W100/action
+    payload: W100_PMTSD_request
+  conditions: []
+  actions:
+  - action: script.ce_to_pmtsd
+    data: {}
+  - delay:
+      hours: 0
+      minutes: 0
+      seconds: 0
+      milliseconds: 500
+  - action: script.pmtsd_to_w100
+    data: {}
+  mode: single
+- id: thermostat_update
+  alias: Thermostat Update
+  description: ''
+  triggers:
+  - trigger: state
+    entity_id:
+    - climate.thermostat
+    attribute: temperature
+  - trigger: state
+    entity_id:
+    - climate.thermostat
+    attribute: hvac_action
+  - trigger: state
+    entity_id:
+    - climate.thermostat
+  conditions: []
+  actions:
+  - delay:
+      hours: 0
+      minutes: 0
+      seconds: 0
+      milliseconds: 500
+  - action: script.ce_to_pmtsd
+    data: {}
+  - action: script.pmtsd_to_w100
+    data: {}
+  mode: queued

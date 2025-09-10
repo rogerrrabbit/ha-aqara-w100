@@ -1,0 +1,128 @@
+ce_to_pmtsd:
+  alias: CE to PMTSD
+  sequence:
+  - variables:
+      climate_state: '{{ states(''climate.thermostat'') }}'
+      climate_attrs: '{{ state_attr(''climate.thermostat'', ''friendly_name'') }}'
+  - action: input_number.set_value
+    metadata: {}
+    data:
+      value: '{% set mode = states(''climate.thermostat'') %}  {% if mode == ''off''
+        %}1{% else %}0{% endif %}'
+    target:
+      entity_id: input_number.p
+  - action: input_number.set_value
+    metadata: {}
+    data:
+      value: '{% set action = state_attr(''climate.thermostat'', ''hvac_action'')
+        %} {% if action == ''idle'' %}2{% elif action == ''heating'' %}1{% else %}2{%
+        endif %}'
+    target:
+      entity_id: input_number.m
+  - action: input_number.set_value
+    metadata: {}
+    data:
+      value: '{{ state_attr(''climate.thermostat'', ''temperature'') }}'
+    target:
+      entity_id: input_number.t
+  - action: input_number.set_value
+    metadata: {}
+    data:
+      value: '0'
+    target:
+      entity_id: input_number.s
+  - action: input_number.set_value
+    metadata: {}
+    data:
+      value: '1'
+    target:
+      entity_id: input_number.d
+  mode: queued
+pmtsd_to_ce:
+  alias: PMTSD to CE
+  mode: queued
+  sequence:
+  - target:
+      entity_id: climate.thermostat
+    data:
+      temperature: '{{ states(''input_number.t'') | float }}'
+    action: climate.set_temperature
+  - action: climate.set_hvac_mode
+    metadata: {}
+    data:
+      hvac_mode: '{% set mode = states(''input_number.p'') | int %}
+
+        {% if mode == 1 %}off{% else %}heat{% endif %}'
+    target:
+      entity_id: climate.thermostat
+pmtsd_to_w100:
+  alias: PMSTD to W100
+  sequence:
+  - action: mqtt.publish
+    metadata: {}
+    data:
+      topic: zigbee2mqtt/Aqara Climate Sensor W100/set
+      payload: "{\n  \"PMTSD_to_W100\": {\n    \"P\": {{ states('input_number.p')
+        | int }},\n    \"M\": {{ states('input_number.m') | int }},\n    \"T\": {{
+        states('input_number.t') | int }},\n    \"S\": {{ states('input_number.s')
+        | int }},\n    \"D\": {{ states('input_number.d') | int }}\n    }\n}"
+w100_to_pmtsd:
+  alias: W100 to PMTSD
+  mode: single
+  sequence:
+  - variables:
+      data_string: '{{ states(''sensor.aqara_climate_sensor_w100_pmtsd_from_w100_data'')
+        }}'
+      parts: '{{ (data_string | string).split(''_'')[1:] }}'
+  - repeat:
+      for_each: '{{ parts }}'
+      sequence:
+      - variables:
+          key: '{{ repeat.item[0:2] }}'
+          val: '{{ repeat.item[2:] | float }}'
+      - choose:
+        - conditions:
+          - condition: template
+            value_template: '{{ key == ''PW'' }}'
+          sequence:
+          - target:
+              entity_id: input_number.p
+            data:
+              value: '{{ val }}'
+            action: input_number.set_value
+        - conditions:
+          - condition: template
+            value_template: '{{ key == ''MW'' }}'
+          sequence:
+          - target:
+              entity_id: input_number.m
+            data:
+              value: '{{ val }}'
+            action: input_number.set_value
+        - conditions:
+          - condition: template
+            value_template: '{{ key == ''TW'' }}'
+          sequence:
+          - target:
+              entity_id: input_number.t
+            data:
+              value: '{{ val }}'
+            action: input_number.set_value
+        - conditions:
+          - condition: template
+            value_template: '{{ key == ''SW'' }}'
+          sequence:
+          - target:
+              entity_id: input_number.s
+            data:
+              value: '{{ val }}'
+            action: input_number.set_value
+        - conditions:
+          - condition: template
+            value_template: '{{ key == ''DW'' }}'
+          sequence:
+          - target:
+              entity_id: input_number.d
+            data:
+              value: '{{ val }}'
+            action: input_number.set_value
