@@ -5,3 +5,4 @@ url = "http://192.168.1.10:8123"
 token = "eyJ..."
 poll_secs = 5        # rafraîchissement des états
 history_secs = 600   # rafraîchissement de l'historique (Linky, vtherms)
+admin_persons = ["la_domaniale"]  # comptes admin exclus des "personnes à la maison"

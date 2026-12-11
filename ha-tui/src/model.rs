@@ -9,6 +9,8 @@ pub struct HistData {
     pub power: Vec<(i64, f64)>,
     /// entity_id -> (première valeur, dernière valeur, unité)
     pub totals: HashMap<String, (f64, f64, String)>,
+    /// Variation horaire (kWh) du compteur Linky, pour les tendances.
+    pub hourly_change: Vec<(i64, f64)>,
     pub fetched: Option<DateTime<Local>>,
 }
 
@@ -61,9 +63,11 @@ pub struct Model {
     pub humidity_out: Option<f64>,
     pub rain_chance: Option<f64>,
     pub next_rain: Option<String>,
+    pub umbrella: bool,
     pub weather_alert: Option<String>,
     pub cloud: Option<f64>,
     pub uv: Option<f64>,
+    pub weather_code: Option<String>,
 
     // Énergie
     pub linky_now_w: Option<f64>,
@@ -74,6 +78,8 @@ pub struct Model {
     pub carbon: Option<f64>,
     pub fossil_pct: Option<f64>,
     pub today_kwh: Option<f64>,
+    pub trend_24h: Option<f64>,
+    pub trend_30d: Option<f64>,
     pub zone_kwh: Vec<(String, Option<f64>)>,
     pub power_series: Vec<u64>,
     pub power_min_avg_max: Option<(f64, f64, f64)>,
@@ -110,12 +116,13 @@ pub struct Model {
     pub updates_total: usize,
     pub unavailable_groups: Vec<(String, usize)>,
     pub air: Vec<(String, String)>,
+    pub air_index: Option<f64>,
     pub sun_rise: Option<String>,
     pub sun_set: Option<String>,
     pub alerts: Vec<Alert>,
 }
 
-pub fn build(states: &[HaState], hist: &HistData) -> Model {
+pub fn build(states: &[HaState], hist: &HistData, admin: &[String]) -> Model {
     let get = |eid: &str| states.iter().find(|s| s.entity_id == eid);
     let num = |eid: &str| get(eid).and_then(|s| s.num());
     let txt = |eid: &str| get(eid).map(|s| s.state.clone());
@@ -232,6 +239,7 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
     // ---- Extérieur ----
     let outdoor_temp = num("sensor.avon_temperature");
     let weather = get("weather.avon").map(|s| fr_weather(&s.state).to_string());
+    let weather_code = get("weather.avon").map(|s| s.state.clone());
     let wind = get("weather.avon").and_then(|s| s.fattr("wind_speed"));
     let wind_dir = get("weather.avon")
         .and_then(|s| s.fattr("wind_bearing"))
@@ -239,6 +247,18 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
     let humidity_out = num("sensor.avon_humidity");
     let rain_chance = num("sensor.avon_rain_chance");
     let next_rain = ts_hm(txt("sensor.avon_next_rain").as_deref());
+    let rain_today = txt("sensor.avon_next_rain")
+        .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
+        .map(|d| d.with_timezone(&Local).date_naive() == Local::now().date_naive())
+        .unwrap_or(false);
+    let umbrella = rain_chance.unwrap_or(0.0) >= 30.0 || rain_today;
+    let air_index = states
+        .iter()
+        .find(|s| {
+            s.entity_id.contains("indice_de_qualite_de_l_air")
+                || s.entity_id.starts_with("sensor.air_quality")
+        })
+        .and_then(|s| s.state.parse::<f64>().ok());
     let weather_alert = txt("sensor.77_weather_alert").map(|s| match s.as_str() {
         "green" => "verte".to_string(),
         "yellow" => "jaune".to_string(),
@@ -258,6 +278,9 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
     let carbon = num("sensor.electricity_maps_intensite_carbone");
     let fossil_pct = num("sensor.electricity_maps_pourcentage_d_energies_fossiles_du_reseau");
     let today_kwh = hist.delta_kwh("sensor.zlinky_tic_east");
+    let now_ts = Local::now().timestamp();
+    let trend_24h = window_delta(&hist.hourly_change, now_ts, 86_400);
+    let trend_30d = window_delta(&hist.hourly_change, now_ts, 30 * 86_400);
     let power_limit_w = get("input_number.limite_puissance_soutiree").and_then(|s| s.num());
 
     // Série de puissance du jour, par tranches de 10 minutes.
@@ -299,6 +322,12 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
     let mut persons: Vec<(String, bool)> = states
         .iter()
         .filter(|s| s.entity_id.starts_with("person."))
+        .filter(|s| {
+            let id = s.entity_id.trim_start_matches("person.");
+            !admin
+                .iter()
+                .any(|a| a.eq_ignore_ascii_case(id) || a.eq_ignore_ascii_case(s.friendly()))
+        })
         .map(|s| (s.friendly().to_string(), s.is("home")))
         .collect();
     persons.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -475,11 +504,13 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
         schedulers,
         outdoor_temp,
         weather,
+        weather_code,
         wind,
         wind_dir,
         humidity_out,
         rain_chance,
         next_rain,
+        umbrella,
         weather_alert,
         cloud,
         uv,
@@ -491,6 +522,8 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
         carbon,
         fossil_pct,
         today_kwh,
+        trend_24h,
+        trend_30d,
         zone_kwh,
         power_series,
         power_min_avg_max,
@@ -523,6 +556,7 @@ pub fn build(states: &[HaState], hist: &HistData) -> Model {
         updates_total,
         unavailable_groups,
         air,
+        air_index,
         sun_rise,
         sun_set,
         alerts,
@@ -570,4 +604,60 @@ pub fn ts_hm(iso: Option<&str>) -> Option<String> {
     let s = iso?;
     let d = DateTime::parse_from_rfc3339(s).ok()?;
     Some(d.with_timezone(&Local).format("%H:%M").to_string())
+}
+
+/// % d'écart entre la dernière période complète et la précédente.
+/// L'heure en cours (partielle) est exclue des deux fenêtres.
+fn window_delta(pts: &[(i64, f64)], now: i64, span: i64) -> Option<f64> {
+    let end = now - 3_600;
+    let mut last = 0.0;
+    let mut prev = 0.0;
+    for (ts, v) in pts {
+        if *ts > end - span && *ts <= end {
+            last += *v;
+        } else if *ts > end - 2 * span && *ts <= end - span {
+            prev += *v;
+        }
+    }
+    if prev > 0.0 {
+        Some(100.0 * (last - prev) / prev)
+    } else {
+        None
+    }
+}
+
+/// Marques de confort d'une zone : (libellé, à signaler).
+pub fn comfort_marks(
+    cur: Option<f64>,
+    set: Option<f64>,
+    hum: Option<f64>,
+) -> Vec<(&'static str, bool)> {
+    let mut marks: Vec<(&'static str, bool)> = Vec::new();
+    if let (Some(t), Some(sp)) = (cur, set) {
+        let d = t - sp;
+        if d < -1.0 {
+            marks.push(("froid", true));
+        } else if d > 1.5 {
+            marks.push(("trop chaud", true));
+        }
+    }
+    if let Some(h) = hum {
+        if h < 35.0 {
+            marks.push(("sec", true));
+        } else if h > 65.0 {
+            marks.push(("humide", true));
+        }
+    }
+    marks
+}
+
+/// Verdict qualité de l'air : (libellé, bonne).
+pub fn air_verdict(idx: f64) -> (&'static str, bool) {
+    if idx <= 50.0 {
+        ("bonne", true)
+    } else if idx <= 100.0 {
+        ("modérée", false)
+    } else {
+        ("mauvaise", false)
+    }
 }

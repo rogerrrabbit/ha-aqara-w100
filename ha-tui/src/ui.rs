@@ -124,6 +124,37 @@ fn sp(s: impl Into<String>, style: Style) -> Span<'static> {
     Span::styled(s.into(), style)
 }
 
+fn trend_line(label: &str, pct: f64) -> Line<'static> {
+    let (arrow, st) = if pct > 5.0 {
+        ("^", Style::default().fg(Color::Red))
+    } else if pct < -5.0 {
+        ("v", Style::default().fg(Color::Green))
+    } else {
+        ("→", Style::default().fg(Color::DarkGray))
+    };
+    Line::from(format!("{label} : {arrow} {pct:+.0} %")).style(st)
+}
+
+/// Petit pictogramme ASCII (3 lignes) selon le code météo.
+fn weather_art(code: Option<&str>) -> ([&'static str; 3], Style) {
+    let y = Style::default().fg(Color::Yellow);
+    let g = Style::default().fg(Color::Gray);
+    let b = Style::default().fg(Color::LightBlue);
+    let w = Style::default().fg(Color::White);
+    let d = Style::default().fg(Color::DarkGray);
+    match code.unwrap_or("") {
+        "sunny" | "clear-night" => (["\\ | /", "- O -", "/ | \\"], y),
+        "partlycloudy" => (["\\ | /", "  _  ", "( )__"], y),
+        "cloudy" => (["  ___  ", " ( )__ ", "(_____)"], g),
+        "rainy" | "pouring" => (["  ___  ", " ( )__ ", " \\ \\ \\ "], b),
+        "snowy" | "blizzard" => (["  ___  ", " ( )__ ", " * * * "], w),
+        "thunderstorm" => (["  ___  ", " ( )__ ", " / / / "], y),
+        "foggy" => (["______", "______", "______"], d),
+        "windy" | "windy-variant" => ([" ~~~ ", " ~~~ ", " ~~~ "], g),
+        _ => (["", "", ""], d),
+    }
+}
+
 fn statusbar(f: &mut Frame, area: Rect, app: &App) {
     let gray = Style::default().fg(Color::DarkGray);
     let mut l = Line::from(vec![
@@ -192,26 +223,65 @@ fn accueil(f: &mut Frame, area: Rect, app: &App) {
     let r2 = Layout::horizontal([Constraint::Ratio(1, 3); 3]).split(grid[1]);
 
     // Extérieur
-    let mut ext = vec![
-        val(format!("{} · {}", fmt1(m.outdoor_temp, "°C"), m.weather.as_deref().unwrap_or("—"))),
-        dim("──────────────────"),
-        Line::from(format!(
-            "vent {} ({})",
-            fmt1(m.wind, "m/s"),
-            m.wind_dir.as_deref().unwrap_or("—")
-        )),
-        Line::from(format!("humidité {}", fmt1(m.humidity_out, "%"))),
-        Line::from(format!("nuages {} · UV {}", fmt0(m.cloud, "%"), fmt0(m.uv, ""))),
-        Line::from(format!(
-            "pluie {} · dès {}",
-            fmt0(m.rain_chance, "%"),
-            m.next_rain.as_deref().unwrap_or("—")
-        )),
+    let (art, ast) = weather_art(m.weather_code.as_deref());
+    let (air_txt, air_st) = match m.air_index {
+        Some(i) => {
+            let (v, _) = crate::model::air_verdict(i);
+            let st = if i <= 50.0 {
+                Style::default().fg(Color::Green)
+            } else if i <= 100.0 {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().fg(Color::Red)
+            };
+            (format!("air : {:.0} · {v}", i), st)
+        }
+        None => ("air : —".to_string(), Style::default().fg(Color::DarkGray)),
+    };
+    let mut ext: Vec<(String, Style)> = vec![
+        (
+            format!("{} · {}", fmt1(m.outdoor_temp, "°C"), m.weather.as_deref().unwrap_or("—")),
+            Style::default().fg(Color::White),
+        ),
+        ("─".repeat(18), Style::default().fg(Color::DarkGray)),
+        (
+            format!("vent {} ({})", fmt1(m.wind, "m/s"), m.wind_dir.as_deref().unwrap_or("—")),
+            Style::default(),
+        ),
+        (format!("humidité {}", fmt1(m.humidity_out, "%")), Style::default()),
+        (format!("nuages {} · UV {}", fmt0(m.cloud, "%"), fmt0(m.uv, "")), Style::default()),
+        (
+            format!("pluie {} · dès {}", fmt0(m.rain_chance, "%"), m.next_rain.as_deref().unwrap_or("—")),
+            Style::default(),
+        ),
+        (air_txt, air_st),
+        (
+            format!("☂ parapluie : {}", if m.umbrella { "oui" } else { "non" }),
+            if m.umbrella {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default().fg(Color::DarkGray)
+            },
+        ),
     ];
     if let Some(a) = &m.weather_alert {
-        ext.push(warn(format!("⚠ alerte météo : {a}")));
+        let st = match a.as_str() {
+            "verte" => Color::Green,
+            "jaune" => Color::Yellow,
+            "orange" => Color::Rgb(255, 140, 0),
+            _ => Color::Red,
+        };
+        ext.push((format!("⚠ alerte météo : {a}"), Style::default().fg(st)));
     }
-    f.render_widget(card("Extérieur", ext, false), r1[0]);
+    let mut extl: Vec<Line> = Vec::new();
+    for (i, (txt, st)) in ext.iter().enumerate() {
+        if i < art.len() && !art[i].is_empty() {
+            extl.push(Line::from(vec![sp(art[i], ast), sp(format!(" {txt}"), *st)]));
+        } else {
+            extl.push(Line::from(txt.clone()).style(*st));
+        }
+    }
+    f.render_widget(card("Extérieur", extl, false), r1[0]);
 
     // Intérieur
     let mut interior = Vec::new();
@@ -240,12 +310,34 @@ fn accueil(f: &mut Frame, area: Rect, app: &App) {
         if heating {
             l.push_span(sp("  ● chauffe", Style::default().fg(Color::Red)));
         }
+        let cur = z
+            .vtherm
+            .as_ref()
+            .and_then(|e| app.state(e))
+            .and_then(|s| s.fattr("current_temperature"));
+        let set = z
+            .vtherm
+            .as_ref()
+            .and_then(|e| app.state(e))
+            .and_then(|s| s.fattr("temperature"));
+        let hum_f = z
+            .humidity
+            .as_ref()
+            .and_then(|e| app.state(e))
+            .and_then(|s| s.state.parse::<f64>().ok());
+        let marks = crate::model::comfort_marks(cur, set, hum_f);
+        if !marks.is_empty() {
+            l.push_span(sp(
+                format!("  {}", marks.iter().map(|(l, _)| *l).collect::<Vec<_>>().join("·")),
+                Style::default().fg(Color::Yellow),
+            ));
+        }
         interior.push(l);
     }
     f.render_widget(card("Intérieur", interior, false), r1[1]);
 
     // Énergie
-    let energy = vec![
+    let mut energy = vec![
         val(format!("Linky {}", fmt0(m.linky_now_w, "W"))),
         dim("──────────────────"),
         Line::from(format!("aujourd'hui {}", fmt1(m.today_kwh, "kWh"))),
@@ -253,6 +345,12 @@ fn accueil(f: &mut Frame, area: Rect, app: &App) {
         Line::from(format!("fossile {}", fmt0(m.fossil_pct, "%"))),
         Line::from(format!("tension {}", fmt0(m.linky_volt, "V"))),
     ];
+    if let Some(t) = m.trend_24h {
+        energy.push(trend_line("24 h", t));
+    }
+    if let Some(t) = m.trend_30d {
+        energy.push(trend_line("30 j", t));
+    }
     f.render_widget(card("Énergie", energy, false), r1[2]);
 
     // Chauffage
@@ -268,27 +366,65 @@ fn accueil(f: &mut Frame, area: Rect, app: &App) {
     )));
     if let Some(l) = m.power_limit_w {
         heat.push(Line::from(format!("limite {:.0} W", l)));
+        if l > 0.0 {
+            let pct = ((m.heating_w / l) * 100.0).round().clamp(0.0, 100.0) as usize;
+            let filled = pct * 10 / 100;
+            let bar = "▰".repeat(filled) + &"▱".repeat(10 - filled);
+            let st = if pct == 0 {
+                Style::default().fg(Color::DarkGray)
+            } else {
+                Style::default().fg(Color::Yellow)
+            };
+            heat.push(Line::from(format!("niveau : {bar} {pct} %")).style(st));
+        }
     }
     f.render_widget(card("Chauffage", heat, false), r2[0]);
 
     // Maison
-    let mut maison = Vec::new();
+    let n_home = m.persons.iter().filter(|(_, h)| *h).count();
+    let (hart, hast) = if n_home > 0 {
+        ([" __ ", " _/ \\_ ", "| ** |", "|____|"], Style::default().fg(Color::Yellow))
+    } else {
+        ([" __ ", " _/ \\_ ", "|    |", "|____|"], Style::default().fg(Color::DarkGray))
+    };
+    let mut t: Vec<(String, Style)> = Vec::new();
     for (name, home) in &m.persons {
-        maison.push(if *home {
-            ok(format!("{name} : à la maison"))
+        t.push(if *home {
+            (format!("{name} : à la maison"), Style::default().fg(Color::Green))
         } else {
-            dim(format!("{name} : absent"))
+            (format!("{name} : absent"), Style::default().fg(Color::DarkGray))
         });
     }
-    if m.windows_open.is_empty() {
-        maison.push(Line::from("fenêtres fermées"));
+    t.push(if m.windows_open.is_empty() {
+        ("fenêtres fermées".to_string(), Style::default())
     } else {
-        maison.push(warn(format!("fenêtres ouvertes : {}", m.windows_open.join(", "))));
+        (
+            format!("fenêtres ouvertes : {}", m.windows_open.join(", ")),
+            Style::default().fg(Color::Yellow),
+        )
+    });
+    t.push((format!("médias : {} en lecture", m.media_playing), Style::default()));
+    let mut maison: Vec<Line> = Vec::new();
+    for (i, line) in hart.iter().enumerate() {
+        let (txt, st) = t.get(i).cloned().unwrap_or_default();
+        maison.push(Line::from(vec![sp(*line, hast), sp(format!(" {txt}"), st)]));
+    }
+    for (txt, st) in t.iter().skip(hart.len()) {
+        maison.push(Line::from(txt.clone()).style(*st));
     }
     maison.push(Line::from(format!(
-        "médias : {} en lecture",
-        m.media_playing
-    )));
+        "=> {}",
+        if n_home == 0 {
+            "maison vide".to_string()
+        } else {
+            format!("{n_home} à la maison")
+        }
+    ))
+    .style(if n_home > 0 {
+        Style::default().fg(Color::Green)
+    } else {
+        Style::default().fg(Color::DarkGray)
+    }));
     f.render_widget(card("Maison", maison, false), r2[1]);
 
     // Divers

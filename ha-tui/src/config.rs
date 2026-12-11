@@ -6,6 +6,8 @@ use std::path::PathBuf;
 pub struct Config {
     pub url: String,
     pub token: String,
+    #[serde(default)]
+    pub admin_persons: Vec<String>,
     #[serde(default = "def_poll")]
     pub poll_secs: u64,
     #[serde(default = "def_hist")]
@@ -93,6 +95,7 @@ impl Config {
             Config {
                 url: String::new(),
                 token: String::new(),
+                admin_persons: Vec::new(),
                 poll_secs: def_poll(),
                 history_secs: def_hist(),
             }

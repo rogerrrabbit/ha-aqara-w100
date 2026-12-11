@@ -127,6 +127,60 @@ impl HaClient {
         Ok(out)
     }
 
+    /// Statistiques long terme (recorder.get_statistics) : variation (`change`)
+    /// par période horaire, depuis `start`. Nécessite `?return_response`.
+    pub async fn statistics_change(
+        &self,
+        eid: &str,
+        start: &str,
+        period: &str,
+    ) -> Result<Vec<(i64, f64)>> {
+        let url = format!(
+            "{}/api/services/recorder/get_statistics?return_response",
+            self.base
+        );
+        let data = serde_json::json!({
+            "statistic_ids": [eid],
+            "start_time": start,
+            "period": period,
+            "types": ["change"],
+        });
+        let resp = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .json(&data)
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            bail!("Home Assistant a répondu HTTP {}", resp.status());
+        }
+        let v: Value = resp.json().await?;
+        let mut out = Vec::new();
+        let Some(arr) = v
+            .get("service_response")
+            .and_then(|sr| sr.get("statistics"))
+            .and_then(|st| st.get(eid))
+            .and_then(|a| a.as_array())
+        else {
+            return Ok(out);
+        };
+        for r in arr {
+            let Some(ts) = r
+                .get("start")
+                .and_then(|v| v.as_str())
+                .and_then(parse_rfc3339_ts)
+            else {
+                continue;
+            };
+            let Some(ch) = r.get("change").and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            out.push((ts, ch));
+        }
+        Ok(out)
+    }
+
     pub async fn call_service(&self, domain: &str, service: &str, data: Value) -> Result<()> {
         let url = format!("{}/api/services/{}/{}", self.base, domain, service);
         let resp = self

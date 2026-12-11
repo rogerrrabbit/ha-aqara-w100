@@ -57,7 +57,7 @@ impl App {
             client,
             states: Vec::new(),
             hist: HistData::default(),
-            model: model::build(&[], &HistData::default()),
+            model: model::build(&[], &HistData::default(), &[]),
             tab: 0,
             heat_rows: Vec::new(),
             heat_ts: TableState::default(),
@@ -81,7 +81,7 @@ impl App {
     }
 
     pub fn recompute(&mut self) {
-        self.model = model::build(&self.states, &self.hist);
+        self.model = model::build(&self.states, &self.hist, &self.cfg.admin_persons);
         self.heat_rows = Vec::new();
         for z in &self.model.zones {
             self.heat_rows.push(HeatRow::Header(z.name.clone()));
@@ -165,9 +165,21 @@ impl App {
                 }
             }
         }
+        let hourly_change = self
+            .client
+            .statistics_change(
+                "sensor.zlinky_tic_east",
+                &(Local::now() - chrono::Duration::days(62))
+                    .format("%Y-%m-%dT%H:%M:%S")
+                    .to_string(),
+                "hour",
+            )
+            .await
+            .unwrap_or_default();
         self.hist = HistData {
             power,
             totals,
+            hourly_change,
             fetched: Some(Local::now()),
         };
         self.recompute();
@@ -411,23 +423,41 @@ impl App {
             f1(m.rain_chance, "%"),
             m.next_rain.as_deref().unwrap_or("—"),
         ));
-        s.push_str(&format!("alerte météo {}\n\n", m.weather_alert.as_deref().unwrap_or("aucune")));
+        s.push_str(&format!("alerte météo {}\n", m.weather_alert.as_deref().unwrap_or("aucune")));
+        if let Some(i) = m.air_index {
+            let (v, _) = model::air_verdict(i);
+            s.push_str(&format!("air : {:.0} · {}\n", i, v));
+        }
+        s.push_str(&format!(
+            "parapluie aujourd'hui : {}\n\n",
+            if m.umbrella { "oui" } else { "non" }
+        ));
         s.push_str("── INTÉRIEUR ──\n");
         for z in &m.zones {
-            let temp = z
+            let cur = z
                 .vtherm
                 .as_ref()
                 .and_then(|e| self.state(e))
-                .and_then(|s| s.fattr("current_temperature"))
-                .map(|v| format!("{v:.1} °C"))
-                .unwrap_or_else(|| "—".into());
-            let hum = z
+                .and_then(|s| s.fattr("current_temperature"));
+            let set = z
+                .vtherm
+                .as_ref()
+                .and_then(|e| self.state(e))
+                .and_then(|s| s.fattr("temperature"));
+            let hum_f = z
                 .humidity
                 .as_ref()
                 .and_then(|e| self.state(e))
-                .map(|s| s.state.clone())
-                .unwrap_or_else(|| "—".into());
-            s.push_str(&format!("  {:<9} {} · {} %\n", z.name, temp, hum));
+                .and_then(|s| s.state.parse::<f64>().ok());
+            let temp = cur.map(|v| format!("{v:.1} °C")).unwrap_or_else(|| "—".into());
+            let hum = hum_f.map(|v| format!("{v:.0}")).unwrap_or_else(|| "—".into());
+            let marks = model::comfort_marks(cur, set, hum_f);
+            let mark = if marks.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", marks.iter().map(|(l, _)| *l).collect::<Vec<_>>().join(" · "))
+            };
+            s.push_str(&format!("  {:<9} {} · {} %{}\n", z.name, temp, hum, mark));
         }
         s.push('\n');
         s.push_str("── ÉNERGIE ──\n");
@@ -438,6 +468,12 @@ impl App {
             f1(m.carbon, "g/kWh"),
             f1(m.fossil_pct, "%"),
         ));
+        if let Some(t) = m.trend_24h {
+            s.push_str(&format!("  tendance 24 h : {:+.0} %\n", t));
+        }
+        if let Some(t) = m.trend_30d {
+            s.push_str(&format!("  tendance 30 j : {:+.0} %\n", t));
+        }
         s.push_str(&format!(
             "radiateurs en marche {} · {:.0} W · limite {}\n",
             m.heating_on,
@@ -488,6 +524,15 @@ impl App {
                 if *home { "à la maison" } else { "absent" }
             ));
         }
+        let n_home = m.persons.iter().filter(|(_, h)| *h).count();
+        s.push_str(&format!(
+            "  => {} à la maison\n",
+            if n_home == 0 {
+                "maison vide".to_string()
+            } else {
+                format!("{n_home} personne(s)")
+            }
+        ));
         s.push_str(&format!(
             "  fenêtres : {}\n",
             if m.windows_open.is_empty() {
