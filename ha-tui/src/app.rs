@@ -52,12 +52,19 @@ pub struct App {
 impl App {
     pub fn new(cfg: Config, tx: mpsc::UnboundedSender<ActionJob>) -> Result<App> {
         let client = HaClient::new(&cfg.url, &cfg.token)?;
+        let (billing_day, price_kwh) = (cfg.billing_day, cfg.price_kwh);
         let mut app = App {
             cfg,
             client,
             states: Vec::new(),
             hist: HistData::default(),
-            model: model::build(&[], &HistData::default(), &[]),
+            model: model::build(
+                &[],
+                &HistData::default(),
+                &[],
+                billing_day,
+                price_kwh,
+            ),
             tab: 0,
             heat_rows: Vec::new(),
             heat_ts: TableState::default(),
@@ -81,7 +88,13 @@ impl App {
     }
 
     pub fn recompute(&mut self) {
-        self.model = model::build(&self.states, &self.hist, &self.cfg.admin_persons);
+        self.model = model::build(
+            &self.states,
+            &self.hist,
+            &self.cfg.admin_persons,
+            self.cfg.billing_day,
+            self.cfg.price_kwh,
+        );
         self.heat_rows = Vec::new();
         for z in &self.model.zones {
             self.heat_rows.push(HeatRow::Header(z.name.clone()));
@@ -473,6 +486,22 @@ impl App {
         }
         if let Some(t) = m.trend_30d {
             s.push_str(&format!("  tendance 30 j : {:+.0} %\n", t));
+        }
+        if let (Some(ps), Some(k)) = (m.period_start, m.kwh_since) {
+            let lbl = ps.format("%-d %b").to_string();
+            match m.cost_since {
+                Some(c) => s.push_str(&format!("  depuis le {lbl} : {k:.0} kWh · {c:.2} €\n")),
+                None => s.push_str(&format!("  depuis le {lbl} : {k:.0} kWh\n")),
+            }
+        }
+        if let Some(k) = m.kwh_proj {
+            match (m.cost_proj, m.days_left) {
+                (Some(c), Some(d)) => {
+                    s.push_str(&format!("  facture projetée (J-{d}) : {c:.2} € · {k:.0} kWh\n"))
+                }
+                (Some(c), None) => s.push_str(&format!("  facture projetée : {c:.2} € · {k:.0} kWh\n")),
+                (None, _) => s.push_str(&format!("  projection fin de période : {k:.0} kWh\n")),
+            }
         }
         s.push_str(&format!(
             "radiateurs en marche {} · {:.0} W · limite {}\n",

@@ -351,6 +351,19 @@ fn accueil(f: &mut Frame, area: Rect, app: &App) {
     if let Some(t) = m.trend_30d {
         energy.push(trend_line("30 j", t));
     }
+    if let (Some(ps), Some(k)) = (m.period_start, m.kwh_since) {
+        let lbl = format!("depuis le {}", ps.format("%-d %b"));
+        energy.push(match m.cost_since {
+            Some(c) => Line::from(format!("{lbl} : {k:.0} kWh · {c:.2} €")),
+            None => Line::from(format!("{lbl} : {k:.0} kWh")),
+        });
+    }
+    if let Some(k) = m.kwh_proj {
+        energy.push(match m.cost_proj {
+            Some(c) => Line::from(format!("facture proj. : {c:.2} € ({k:.0} kWh)")),
+            None => Line::from(format!("proj. période : {k:.0} kWh")),
+        });
+    }
     f.render_widget(card("Énergie", energy, false), r1[2]);
 
     // Chauffage
@@ -704,6 +717,19 @@ fn energie(f: &mut Frame, area: Rect, app: &App) {
         "tarif {}",
         m.linky_tarif.as_deref().unwrap_or("—")
     )));
+    if let (Some(ps), Some(k)) = (m.period_start, m.kwh_since) {
+        let lbl = format!("depuis le {}", ps.format("%-d %b"));
+        linky.push(match m.cost_since {
+            Some(c) => Line::from(format!("{lbl} : {k:.0} kWh · {c:.2} €")),
+            None => Line::from(format!("{lbl} : {k:.0} kWh")),
+        });
+    }
+    if let Some(d) = m.days_left {
+        linky.push(match m.cost_proj {
+            Some(c) => Line::from(format!("facture proj. (J-{d}) : {c:.2} €")),
+            None => Line::from(format!("fin de période : J-{d}")),
+        });
+    }
     f.render_widget(card("Linky", linky, false), top[0]);
 
     let net = vec![

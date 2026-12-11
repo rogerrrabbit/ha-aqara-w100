@@ -12,6 +12,12 @@ pub struct Config {
     pub poll_secs: u64,
     #[serde(default = "def_hist")]
     pub history_secs: u64,
+    /// Jour du mois de renouvellement du contrat (début de période de facturation).
+    #[serde(default = "def_bill")]
+    pub billing_day: u32,
+    /// Prix du kWh (€/kWh TTC). Absent : aucun coût affiché.
+    #[serde(default)]
+    pub price_kwh: Option<f64>,
 }
 
 fn def_poll() -> u64 {
@@ -19,6 +25,9 @@ fn def_poll() -> u64 {
 }
 fn def_hist() -> u64 {
     600
+}
+fn def_bill() -> u32 {
+    1
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +107,8 @@ impl Config {
                 admin_persons: Vec::new(),
                 poll_secs: def_poll(),
                 history_secs: def_hist(),
+                billing_day: def_bill(),
+                price_kwh: None,
             }
         };
         if let Ok(v) = std::env::var("HA_URL") {

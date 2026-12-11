@@ -1,8 +1,2 @@
-# Copier en config.toml puis remplir.
-# Token : profil Home Assistant -> Sécurité -> Jetons d'accès longue durée.
-# Le fichier config.toml est gitignoré (ne pas committer le jeton).
-url = "http://192.168.1.10:8123"
-token = "eyJ..."
-poll_secs = 5        # rafraîchissement des états
-history_secs = 600   # rafraîchissement de l'historique (Linky, vtherms)
-admin_persons = ["la_domaniale"]  # comptes admin exclus des "personnes à la maison"
+billing_day = 10    # jour du renouvellement du contrat (période de facturation)
+# price_kwh = 0.25   # €/kWh TTC du contrat (sinon aucun coût affiché)

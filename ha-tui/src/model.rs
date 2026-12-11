@@ -1,5 +1,5 @@
 use crate::ha::HaState;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use std::collections::HashMap;
 
 /// Données d'historique (depuis minuit) utilisées par les tableaux de bord.
@@ -80,6 +80,13 @@ pub struct Model {
     pub today_kwh: Option<f64>,
     pub trend_24h: Option<f64>,
     pub trend_30d: Option<f64>,
+    /// Début de la période de facturation (renouvellement du contrat).
+    pub period_start: Option<DateTime<Local>>,
+    pub days_left: Option<u32>,
+    pub kwh_since: Option<f64>,
+    pub kwh_proj: Option<f64>,
+    pub cost_since: Option<f64>,
+    pub cost_proj: Option<f64>,
     pub zone_kwh: Vec<(String, Option<f64>)>,
     pub power_series: Vec<u64>,
     pub power_min_avg_max: Option<(f64, f64, f64)>,
@@ -122,7 +129,13 @@ pub struct Model {
     pub alerts: Vec<Alert>,
 }
 
-pub fn build(states: &[HaState], hist: &HistData, admin: &[String]) -> Model {
+pub fn build(
+    states: &[HaState],
+    hist: &HistData,
+    admin: &[String],
+    billing_day: u32,
+    price_kwh: Option<f64>,
+) -> Model {
     let get = |eid: &str| states.iter().find(|s| s.entity_id == eid);
     let num = |eid: &str| get(eid).and_then(|s| s.num());
     let txt = |eid: &str| get(eid).map(|s| s.state.clone());
@@ -281,6 +294,40 @@ pub fn build(states: &[HaState], hist: &HistData, admin: &[String]) -> Model {
     let now_ts = Local::now().timestamp();
     let trend_24h = window_delta(&hist.hourly_change, now_ts, 86_400);
     let trend_30d = window_delta(&hist.hourly_change, now_ts, 30 * 86_400);
+    // Période de facturation : du dernier renouvellement (borné au 28) au prochain.
+    let d = billing_day.clamp(1, 28);
+    let today = Local::now().date_naive();
+    let (sy, sm) = if today.day() >= d {
+        (today.year(), today.month())
+    } else if today.month() == 1 {
+        (today.year() - 1, 12)
+    } else {
+        (today.year(), today.month() - 1)
+    };
+    let (ey, em) = if today.month() == 12 {
+        (today.year() + 1, 1)
+    } else {
+        (today.year(), today.month() + 1)
+    };
+    let midnight = |y: i32, mo: u32| {
+        NaiveDate::from_ymd_opt(y, mo, d)
+            .and_then(|x| x.and_hms_opt(0, 0, 0))
+            .and_then(|x| x.and_local_timezone(Local).single())
+    };
+    let period_start = midnight(sy, sm);
+    let period_end = midnight(ey, em);
+    let kwh_since = period_start.map(|ps| window_sum(&hist.hourly_change, ps.timestamp(), now_ts));
+    let days_left = period_end.map(|pe| ((pe.timestamp() - now_ts).max(0) as f64 / 86_400.0) as u32);
+    let (kwh_proj, cost_since, cost_proj) = match (price_kwh, kwh_since) {
+        (Some(p), Some(kwh)) => {
+            let elapsed = period_start
+                .map(|ps| (now_ts - ps.timestamp()).max(1) as f64 / 86_400.0)
+                .unwrap_or(1.0);
+            let proj = kwh + (kwh / elapsed) * days_left.unwrap_or(0) as f64;
+            (Some(proj), Some(kwh * p), Some(proj * p))
+        }
+        _ => (None, None, None),
+    };
     let power_limit_w = get("input_number.limite_puissance_soutiree").and_then(|s| s.num());
 
     // Série de puissance du jour, par tranches de 10 minutes.
@@ -524,6 +571,12 @@ pub fn build(states: &[HaState], hist: &HistData, admin: &[String]) -> Model {
         today_kwh,
         trend_24h,
         trend_30d,
+        period_start,
+        days_left,
+        kwh_since,
+        kwh_proj,
+        cost_since,
+        cost_proj,
         zone_kwh,
         power_series,
         power_min_avg_max,
@@ -606,19 +659,24 @@ pub fn ts_hm(iso: Option<&str>) -> Option<String> {
     Some(d.with_timezone(&Local).format("%H:%M").to_string())
 }
 
-/// % d'écart entre la dernière période complète et la précédente.
-/// L'heure en cours (partielle) est exclue des deux fenêtres.
-fn window_delta(pts: &[(i64, f64)], now: i64, span: i64) -> Option<f64> {
-    let end = now - 3_600;
-    let mut last = 0.0;
-    let mut prev = 0.0;
+/// Intégrale (kWh) de la série sur [a, b) : les buckets partiels sont au prorata.
+fn window_sum(pts: &[(i64, f64)], a: i64, b: i64) -> f64 {
+    let mut s = 0.0;
     for (ts, v) in pts {
-        if *ts > end - span && *ts <= end {
-            last += *v;
-        } else if *ts > end - 2 * span && *ts <= end - span {
-            prev += *v;
+        let lo = (*ts).max(a);
+        let hi = (*ts + 3_600).min(b);
+        if hi > lo {
+            s += *v * (hi - lo) as f64 / 3_600.0;
         }
     }
+    s
+}
+
+/// % d'écart entre les `span` dernières heures (ancrées sur `now`) et les
+/// `span` précédentes ; les buckets partiels sont au prorata des deux côtés.
+fn window_delta(pts: &[(i64, f64)], now: i64, span: i64) -> Option<f64> {
+    let last = window_sum(pts, now - span, now);
+    let prev = window_sum(pts, now - 2 * span, now - span);
     if prev > 0.0 {
         Some(100.0 * (last - prev) / prev)
     } else {
