@@ -153,12 +153,305 @@ function formatRadiatorName(entityId, slug) {
     .join(' ');
 }
 
+function normalizeKey(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+const OUTDOOR_AREA_RE =
+  /\b(jardin|exterieur|terrasse|balcon|piscine|cour|allee|potager|pelouse|outside|garden|patio|yard|balcony)\b/;
+
+export function inferRoomKind(name = '', icon = '') {
+  const txt = `${normalizeKey(name).replace(/_/g, ' ')} ${String(icon || '').toLowerCase()}`;
+  if (/(salon|sejour|living|sofa|tv|television)/.test(txt)) return 'salon';
+  if (/(cuisine|kitchen|silverware|stove|repas|manger|dining)/.test(txt)) return 'cuisine';
+  if (/(chambre|bedroom|suite|dortoir|bed|nuit)/.test(txt)) return 'chambre';
+  if (/(salle de bain|sdb|bain|douche|bath|shower|wc|toilette)/.test(txt)) return 'sdb';
+  if (/(bureau|office|desk|etude|travail|atelier)/.test(txt)) return 'bureau';
+  if (/(entree|couloir|hall|palier|escalier|vestibule|door|foyer)/.test(txt)) return 'entree';
+  if (/(garage|cave|buanderie|cellier|sous sol|chaufferie|laundry|basement)/.test(txt)) return 'garage';
+  return 'generic';
+}
+
+function buildBuilding(states, zones, hist, registries) {
+  const byId = new Map();
+  for (const s of states) {
+    if (s && s.entity_id) byId.set(s.entity_id, s);
+  }
+  const get = (eid) => byId.get(eid) || null;
+  const num = (eid) => numVal(get(eid));
+
+  const areasMap = registries?.areas && typeof registries.areas === 'object' ? registries.areas : {};
+  const floorsMap = registries?.floors && typeof registries.floors === 'object' ? registries.floors : {};
+  const entitiesMap =
+    registries?.entities && typeof registries.entities === 'object' ? registries.entities : {};
+  const devicesMap =
+    registries?.devices && typeof registries.devices === 'object' ? registries.devices : {};
+
+  const areaValues = Object.values(areasMap).filter((a) => a && a.area_id);
+  const zonesBySlug = new Map(zones.map((z) => [normalizeKey(z.slug || z.name), z]));
+
+  // Repli 1 étage classique (Salon, Cuisine, Chambre) si aucun registre d'aires HA n'est défini
+  if (areaValues.length === 0) {
+    const fallbackDoors = states
+      .filter(
+        (s) =>
+          s.entity_id.startsWith('binary_sensor.') &&
+          ['door', 'garage_door', 'opening'].includes(sattr(s, 'device_class') || '')
+      )
+      .map((s) => ({
+        entityId: s.entity_id,
+        name: friendlyName(s),
+        open: s.state === 'on',
+      }));
+    const mediaPlayingAny = states.some(
+      (s) => s.entity_id.startsWith('media_player.') && s.state === 'playing'
+    );
+    const rooms = zones.map((z) => ({
+      areaId: z.slug,
+      slug: z.slug,
+      name: z.name,
+      floorId: 'rdc',
+      kind: inferRoomKind(z.name),
+      vtherm: z.vtherm,
+      w100: z.w100,
+      currentTemp: z.currentTemp,
+      targetTemp: z.targetTemp,
+      minTemp: z.minTemp,
+      maxTemp: z.maxTemp,
+      step: z.step,
+      hvacMode: z.hvacMode,
+      presetMode: z.presetMode,
+      heating: z.heating,
+      humidityVal: z.humidityVal,
+      comfortMarks: z.comfortMarks,
+      radiators: z.radiators,
+      todayKwh: z.todayKwh,
+      windowOpen: z.windowOpen,
+      windows: z.windowEid ? [{ entityId: z.windowEid, name: `Fenêtre ${z.name}`, open: z.windowOpen }] : [],
+      doors: z.slug === 'salon' ? fallbackDoors : [],
+      doorOpen: z.slug === 'salon' && fallbackDoors.some((d) => d.open),
+      lightsOn: false,
+      mediaPlaying: z.slug === 'salon' && mediaPlayingAny,
+    }));
+    return {
+      hasRegistry: false,
+      floors: [
+        {
+          floorId: 'rdc',
+          name: 'Rez-de-chaussée',
+          level: 0,
+          rooms,
+        },
+      ],
+      totalRooms: rooms.length,
+    };
+  }
+
+  // Indexer les entités HA par area_id (via entity_registry puis device_registry)
+  const entitiesByArea = new Map();
+  for (const s of states) {
+    const reg = entitiesMap[s.entity_id];
+    const devArea = reg?.device_id ? devicesMap[reg.device_id]?.area_id : null;
+    const areaId = reg?.area_id || devArea || null;
+    if (areaId) {
+      if (!entitiesByArea.has(areaId)) entitiesByArea.set(areaId, []);
+      entitiesByArea.get(areaId).push(s);
+    }
+  }
+
+  // Filtrer les zones clairement extérieures qui n'ont pas d'étage attribué
+  const interiorAreas = areaValues.filter((a) => {
+    if (a.floor_id) return true;
+    const norm = normalizeKey(a.name || a.area_id).replace(/_/g, ' ');
+    return !OUTDOOR_AREA_RE.test(norm);
+  });
+  const activeAreas = interiorAreas.length > 0 ? interiorAreas : areaValues;
+
+  // Regrouper par étage
+  const floorBuckets = new Map();
+  for (const area of activeAreas) {
+    const fObj = area.floor_id ? floorsMap[area.floor_id] : null;
+    const floorId = fObj ? fObj.floor_id : '__rdc__';
+    if (!floorBuckets.has(floorId)) {
+      floorBuckets.set(floorId, {
+        floorId,
+        name: fObj?.name || 'Rez-de-chaussée',
+        level: Number.isFinite(Number(fObj?.level)) ? Number(fObj.level) : 0,
+        rooms: [],
+      });
+    }
+
+    const slug = normalizeKey(area.area_id || area.name);
+    const kind = inferRoomKind(area.name, area.icon);
+    const zoneMatch =
+      zonesBySlug.get(slug) ||
+      zonesBySlug.get(normalizeKey(area.name)) ||
+      null;
+
+    const areaEntities = entitiesByArea.get(area.area_id) || [];
+    const climates = areaEntities.filter((s) => s.entity_id.startsWith('climate.'));
+    const vthermState =
+      climates.find((s) => s.entity_id.includes('versatile')) ||
+      climates.find((s) => !s.entity_id.includes('aqara')) ||
+      climates[0] ||
+      (zoneMatch?.vtherm ? get(zoneMatch.vtherm) : null);
+    const w100State =
+      climates.find((s) => s.entity_id.includes('aqara')) ||
+      (zoneMatch?.w100 ? get(zoneMatch.w100) : null);
+
+    const tempSensor =
+      (area.temperature_entity_id ? get(area.temperature_entity_id) : null) ||
+      areaEntities.find(
+        (s) => s.entity_id.startsWith('sensor.') && sattr(s, 'device_class') === 'temperature'
+      );
+    const humSensor =
+      (area.humidity_entity_id ? get(area.humidity_entity_id) : null) ||
+      areaEntities.find(
+        (s) => s.entity_id.startsWith('sensor.') && sattr(s, 'device_class') === 'humidity'
+      );
+
+    const currentTemp =
+      fattr(vthermState, 'current_temperature') ??
+      fattr(w100State, 'current_temperature') ??
+      numVal(tempSensor) ??
+      zoneMatch?.currentTemp ??
+      null;
+    const targetTemp =
+      fattr(vthermState, 'temperature') ??
+      fattr(w100State, 'temperature') ??
+      zoneMatch?.targetTemp ??
+      null;
+    const humidityVal = numVal(humSensor) ?? zoneMatch?.humidityVal ?? null;
+    const hvacMode = vthermState?.state ?? w100State?.state ?? zoneMatch?.hvacMode ?? null;
+    const heating =
+      sattr(vthermState, 'hvac_action') === 'heating' ||
+      Boolean(zoneMatch?.heating);
+
+    // Radiateurs dans l'aire (ou repris de zoneMatch)
+    let radiators = zoneMatch?.radiators ? [...zoneMatch.radiators] : [];
+    if (radiators.length === 0) {
+      for (const s of areaEntities) {
+        if (
+          s.entity_id.startsWith('switch.') &&
+          (s.entity_id.includes('radiateur') || s.entity_id.includes('heater')) &&
+          !s.entity_id.endsWith('_device_mode')
+        ) {
+          const powerEid = `sensor.${s.entity_id.slice(7)}_power`;
+          radiators.push({
+            name: friendlyName(s),
+            sw: s.entity_id,
+            powerEid,
+            powerW: num(powerEid),
+            on: s.state === 'on',
+          });
+        }
+      }
+    }
+
+    const energySensor = areaEntities.find(
+      (s) => s.entity_id.startsWith('sensor.') && s.entity_id.endsWith('_energy')
+    );
+    const todayKwh =
+      zoneMatch?.todayKwh ?? (energySensor ? deltaKwh(hist, energySensor.entity_id) : null);
+
+    const windows = areaEntities
+      .filter(
+        (s) =>
+          s.entity_id.startsWith('binary_sensor.') &&
+          (sattr(s, 'device_class') === 'window' ||
+            s.entity_id.includes('window') ||
+            s.entity_id.includes('fenetre'))
+      )
+      .map((s) => ({
+        entityId: s.entity_id,
+        name: friendlyName(s),
+        open: s.state === 'on',
+      }));
+    if (windows.length === 0 && zoneMatch?.windowEid) {
+      windows.push({
+        entityId: zoneMatch.windowEid,
+        name: `Fenêtre ${area.name}`,
+        open: zoneMatch.windowOpen,
+      });
+    }
+
+    const doors = areaEntities
+      .filter(
+        (s) =>
+          s.entity_id.startsWith('binary_sensor.') &&
+          (['door', 'garage_door', 'opening'].includes(sattr(s, 'device_class') || '') ||
+            s.entity_id.includes('porte') ||
+            s.entity_id.includes('door'))
+      )
+      .map((s) => ({
+        entityId: s.entity_id,
+        name: friendlyName(s),
+        open: s.state === 'on',
+      }));
+
+    const lightsOn = areaEntities.some(
+      (s) => s.entity_id.startsWith('light.') && s.state === 'on'
+    );
+    const mediaPlaying = areaEntities.some(
+      (s) => s.entity_id.startsWith('media_player.') && s.state === 'playing'
+    );
+
+    floorBuckets.get(floorId).rooms.push({
+      areaId: area.area_id,
+      slug,
+      name: area.name || area.area_id,
+      floorId,
+      kind,
+      vtherm: vthermState ? vthermState.entity_id : zoneMatch?.vtherm || null,
+      w100: w100State ? w100State.entity_id : zoneMatch?.w100 || null,
+      currentTemp,
+      targetTemp,
+      minTemp: fattr(vthermState, 'min_temp') ?? zoneMatch?.minTemp ?? 5,
+      maxTemp: fattr(vthermState, 'max_temp') ?? zoneMatch?.maxTemp ?? 30,
+      step: fattr(vthermState, 'target_temp_step') ?? zoneMatch?.step ?? 0.5,
+      hvacMode,
+      presetMode: sattr(vthermState, 'preset_mode') ?? zoneMatch?.presetMode ?? null,
+      heating,
+      humidityVal,
+      comfortMarks: comfortMarks(currentTemp, targetTemp, humidityVal),
+      radiators,
+      todayKwh,
+      windowOpen: windows.some((w) => w.open),
+      windows,
+      doors,
+      doorOpen: doors.some((d) => d.open),
+      lightsOn,
+      mediaPlaying,
+    });
+  }
+
+  // Tri des étages par level croissant, et des pièces (pièces de vie en premier)
+  const kindOrder = { salon: 0, cuisine: 1, entree: 2, chambre: 3, bureau: 4, sdb: 5, garage: 6, generic: 7 };
+  const floors = Array.from(floorBuckets.values())
+    .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, 'fr'))
+    .map((fl) => ({
+      ...fl,
+      rooms: fl.rooms.sort(
+        (a, b) => (kindOrder[a.kind] ?? 9) - (kindOrder[b.kind] ?? 9) || a.name.localeCompare(b.name, 'fr')
+      ),
+    }));
+
+  const totalRooms = floors.reduce((sum, fl) => sum + fl.rooms.length, 0);
+  return { hasRegistry: true, floors, totalRooms };
+}
+
 export function buildModel(states = [], hist = {}, options = {}) {
   const admin = Array.isArray(options.adminPersons) ? options.adminPersons : [];
   const billingDay = Number.isFinite(options.billingDay) ? options.billingDay : 1;
   const priceKwh = Number.isFinite(options.priceKwh) ? options.priceKwh : null;
   const nowDate = options.now instanceof Date ? options.now : new Date();
   const nowTs = Math.floor(nowDate.getTime() / 1000);
+  const registries = options.registries || null;
 
   const byId = new Map();
   for (const s of states) {
@@ -642,8 +935,20 @@ export function buildModel(states = [], hist = {}, options = {}) {
     });
   }
 
+  const doorsOpen = states
+    .filter(
+      (s) =>
+        s.entity_id.startsWith('binary_sensor.') &&
+        ['door', 'garage_door', 'opening'].includes(sattr(s, 'device_class') || '') &&
+        s.state === 'on'
+    )
+    .map((s) => friendlyName(s));
+
+  const building = buildBuilding(states, zones, hist, registries);
+
   return {
     zones,
+    building,
     schedulers,
     outdoorTemp,
     weather,
@@ -688,6 +993,7 @@ export function buildModel(states = [], hist = {}, options = {}) {
     nHome,
     trackers,
     windowsOpen,
+    doorsOpen,
     media,
     mediaPlaying,
     wanOk,

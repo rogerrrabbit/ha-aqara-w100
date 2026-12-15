@@ -77,6 +77,10 @@ export class HudController {
               ${DEMO_SCENARIOS.map((s) => `<option value="${s.id}">${s.short}</option>`).join('')}
             </select>
           </div>
+          <div class="floor-wrap hidden" id="floor-wrap">
+            <label for="floor-select" class="sr-only">Étage affiché</label>
+            <select id="floor-select" class="btn-select" title="Filtrer par étage en vue coupe"></select>
+          </div>
           <button id="btn-cutaway" class="hud-btn active" type="button" title="Basculer vue coupe / toit (T)">
             Coupe
           </button>
@@ -129,6 +133,9 @@ export class HudController {
     this.brandSummary = this.root.querySelector('#hud-brand-summary');
     this.scenarioWrap = this.root.querySelector('#scenario-wrap');
     this.scenarioSelect = this.root.querySelector('#scenario-select');
+    this.floorWrap = this.root.querySelector('#floor-wrap');
+    this.floorSelect = this.root.querySelector('#floor-select');
+    this._floorSig = '';
     this.btnCutaway = this.root.querySelector('#btn-cutaway');
     this.btnPins = this.root.querySelector('#btn-pins');
     this.btnFunky = this.root.querySelector('#btn-funky');
@@ -163,6 +170,14 @@ export class HudController {
       this.scenarioSelect.addEventListener('change', () => {
         if (this.handlers.onScenarioChange) {
           this.handlers.onScenarioChange(this.scenarioSelect.value);
+        }
+      });
+    }
+    if (this.floorSelect) {
+      this.floorSelect.addEventListener('change', () => {
+        if (this.handlers.onFloorChange) {
+          const val = this.floorSelect.value;
+          this.handlers.onFloorChange(val === 'all' ? null : Number(val));
         }
       });
     }
@@ -249,6 +264,26 @@ export class HudController {
       const pw = model.linkyNowW !== null ? `${Math.round(model.linkyNowW)} W` : '—';
       const co2 = model.carbon !== null ? `${Math.round(model.carbon)} gCO₂/kWh` : '—';
       this.brandSummary.textContent = `${ext} (${wth}) · Linky ${pw} · ${co2}`;
+    }
+
+    // Sélecteur d'étages (affiché automatiquement si l'immeuble a plusieurs étages)
+    const floors = model.building?.floors || [];
+    if (this.floorWrap && this.floorSelect) {
+      if (floors.length > 1) {
+        const sig = floors.map((f, i) => `${i}:${f.name}`).join('|');
+        if (sig !== this._floorSig) {
+          const prev = this.floorSelect.value || 'all';
+          this._floorSig = sig;
+          this.floorSelect.innerHTML =
+            `<option value="all">Tous étages (${floors.length})</option>` +
+            floors.map((f, i) => `<option value="${i}">${f.name}</option>`).join('');
+          this.floorSelect.value =
+            prev === 'all' || Number(prev) < floors.length ? prev : 'all';
+        }
+        this.floorWrap.classList.remove('hidden');
+      } else {
+        this.floorWrap.classList.add('hidden');
+      }
     }
 
     // Pastilles 2D valeurs

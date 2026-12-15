@@ -578,7 +578,7 @@ function buildScenarioStates(scenarioId, now = new Date()) {
       attributes: { friendly_name: 'Programmateur Nuit Chambre' },
     },
 
-    // Fenêtres
+    // Fenêtres & Portes
     {
       entity_id: 'binary_sensor.fenetre_salon',
       state: p.winSalon,
@@ -593,6 +593,39 @@ function buildScenarioStates(scenarioId, now = new Date()) {
       entity_id: 'binary_sensor.fenetre_chambre',
       state: p.winChambre,
       attributes: { friendly_name: 'Fenêtre Chambre', device_class: 'window' },
+    },
+    {
+      entity_id: 'binary_sensor.porte_entree',
+      state: 'off',
+      attributes: { friendly_name: "Porte d'entrée", device_class: 'door' },
+    },
+    {
+      entity_id: 'light.salon',
+      state: p.vincent === 'home' || p.gaelle === 'home' ? 'on' : 'off',
+      attributes: { friendly_name: 'Lumière Salon' },
+    },
+    {
+      entity_id: 'light.bureau',
+      state: p.vincent === 'home' ? 'on' : 'off',
+      attributes: { friendly_name: 'Lampe Bureau' },
+    },
+    {
+      entity_id: 'sensor.bureau_temperature',
+      state: String((p.chambreCur + 1.1).toFixed(1)),
+      attributes: {
+        friendly_name: 'Température Bureau',
+        device_class: 'temperature',
+        unit_of_measurement: '°C',
+      },
+    },
+    {
+      entity_id: 'sensor.salle_de_bain_humidity',
+      state: String(Math.min(78, p.chambreHum + 11)),
+      attributes: {
+        friendly_name: 'Humidité Salle de bain',
+        device_class: 'humidity',
+        unit_of_measurement: '%',
+      },
     },
 
     // Linky & Mix Réseau
@@ -862,11 +895,54 @@ function buildScenarioHist(scenarioId, now = new Date()) {
   };
 }
 
+export function buildDemoRegistries() {
+  return {
+    floors: {
+      rdc: { floor_id: 'rdc', name: 'Rez-de-chaussée', level: 0, icon: 'mdi:home-floor-0' },
+      etage_1: { floor_id: 'etage_1', name: '1er étage', level: 1, icon: 'mdi:home-floor-1' },
+    },
+    areas: {
+      salon: { area_id: 'salon', name: 'Salon', floor_id: 'rdc', icon: 'mdi:sofa' },
+      cuisine: { area_id: 'cuisine', name: 'Cuisine', floor_id: 'rdc', icon: 'mdi:silverware-fork-knife' },
+      entree: { area_id: 'entree', name: 'Entrée', floor_id: 'rdc', icon: 'mdi:door' },
+      chambre: { area_id: 'chambre', name: 'Chambre', floor_id: 'etage_1', icon: 'mdi:bed' },
+      bureau: { area_id: 'bureau', name: 'Bureau', floor_id: 'etage_1', icon: 'mdi:desk' },
+      salle_de_bain: { area_id: 'salle_de_bain', name: 'Salle de bain', floor_id: 'etage_1', icon: 'mdi:shower' },
+    },
+    entities: {
+      'climate.salon_versatile': { entity_id: 'climate.salon_versatile', area_id: 'salon' },
+      'climate.aqara_w100_salon': { entity_id: 'climate.aqara_w100_salon', area_id: 'salon' },
+      'sensor.aqara_w100_salon_humidity': { entity_id: 'sensor.aqara_w100_salon_humidity', area_id: 'salon' },
+      'switch.legrand_radiateur_sud_salon': { entity_id: 'switch.legrand_radiateur_sud_salon', area_id: 'salon' },
+      'switch.legrand_radiateur_nord_salon': { entity_id: 'switch.legrand_radiateur_nord_salon', area_id: 'salon' },
+      'binary_sensor.fenetre_salon': { entity_id: 'binary_sensor.fenetre_salon', area_id: 'salon' },
+      'media_player.denon_ceol': { entity_id: 'media_player.denon_ceol', area_id: 'salon' },
+      'light.salon': { entity_id: 'light.salon', area_id: 'salon' },
+      'climate.cuisine_versatile': { entity_id: 'climate.cuisine_versatile', area_id: 'cuisine' },
+      'climate.aqara_w100_cuisine': { entity_id: 'climate.aqara_w100_cuisine', area_id: 'cuisine' },
+      'sensor.aqara_w100_cuisine_humidity': { entity_id: 'sensor.aqara_w100_cuisine_humidity', area_id: 'cuisine' },
+      'switch.legrand_radiateur_cuisine': { entity_id: 'switch.legrand_radiateur_cuisine', area_id: 'cuisine' },
+      'binary_sensor.fenetre_cuisine': { entity_id: 'binary_sensor.fenetre_cuisine', area_id: 'cuisine' },
+      'binary_sensor.porte_entree': { entity_id: 'binary_sensor.porte_entree', area_id: 'entree' },
+      'climate.chambre_versatile': { entity_id: 'climate.chambre_versatile', area_id: 'chambre' },
+      'climate.aqara_w100_chambre': { entity_id: 'climate.aqara_w100_chambre', area_id: 'chambre' },
+      'sensor.aqara_w100_chambre_humidity': { entity_id: 'sensor.aqara_w100_chambre_humidity', area_id: 'chambre' },
+      'switch.legrand_radiateur_chambre': { entity_id: 'switch.legrand_radiateur_chambre', area_id: 'chambre' },
+      'binary_sensor.fenetre_chambre': { entity_id: 'binary_sensor.fenetre_chambre', area_id: 'chambre' },
+      'light.bureau': { entity_id: 'light.bureau', area_id: 'bureau' },
+      'sensor.bureau_temperature': { entity_id: 'sensor.bureau_temperature', area_id: 'bureau' },
+      'sensor.salle_de_bain_humidity': { entity_id: 'sensor.salle_de_bain_humidity', area_id: 'salle_de_bain' },
+    },
+    devices: {},
+  };
+}
+
 export class DemoSimulator {
   constructor(initialScenario = 'winter_morning') {
     this.scenarioId = initialScenario;
     this.states = buildScenarioStates(initialScenario);
     this.hist = buildScenarioHist(initialScenario);
+    this.registries = buildDemoRegistries();
   }
 
   setScenario(scenarioId) {
@@ -877,6 +953,10 @@ export class DemoSimulator {
 
   getStates() {
     return clone(this.states);
+  }
+
+  getRegistries() {
+    return clone(this.registries);
   }
 
   getHist() {

@@ -11,6 +11,8 @@ import styleCss from './style.css?inline';
 import { buildModel } from './data/model.js';
 import {
   extractStatesFromHass,
+  extractRegistriesFromHass,
+  fetchRegistriesFromHass,
   fetchHistoryFromHass,
   callServiceOnHass,
 } from './data/hassAdapter.js';
@@ -62,6 +64,8 @@ class FunkyTownNativeRuntime {
 
     this.hass = null;
     this.states = [];
+    this.registries = { floors: {}, areas: {}, entities: {}, devices: {} };
+    this.registriesFetched = false;
     this.hist = {};
     this.currentModel = buildModel([], {});
     this.lastFetch = null;
@@ -202,10 +206,14 @@ class FunkyTownNativeRuntime {
       this.hudRoot,
       {
         onSelectLandmark: (id) => this.selectLandmark(id, null),
+        onFloorChange: (floorIdx) => {
+          if (this.houseMod) this.houseMod.setActiveFloor(floorIdx);
+        },
         onToggleCutaway: () => this.toggleCutaway(),
         onToggleFunky: () => {
           const playing = this.funkySynth.toggle();
           this.hud.setFunkyState(playing);
+          if (this.houseMod) this.houseMod.setFunkyMode(playing);
         },
         onResetView: () => this.world.resetView(),
         onRefresh: () => this.refreshHistory(true),
@@ -231,7 +239,11 @@ class FunkyTownNativeRuntime {
       if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
       if (e.key === 't' || e.key === 'T') this.toggleCutaway();
       else if (e.key === 'l' || e.key === 'L') this.hud.togglePins();
-      else if (e.key === 'm' || e.key === 'M') this.hud.setFunkyState(this.funkySynth.toggle());
+      else if (e.key === 'm' || e.key === 'M') {
+        const playing = this.funkySynth.toggle();
+        this.hud.setFunkyState(playing);
+        if (this.houseMod) this.houseMod.setFunkyMode(playing);
+      }
       else if (e.key === '0') this.world.resetView();
       else if (e.key === 'r' || e.key === 'R') this.refreshHistory(true);
       else if (e.key === 'Escape') this.inspector.close();
@@ -276,6 +288,22 @@ class FunkyTownNativeRuntime {
     const isFirst = !this.hass;
     this.hass = hass;
     this.states = extractStatesFromHass(hass);
+    const liveReg = extractRegistriesFromHass(hass);
+    if (
+      Object.keys(liveReg.areas).length > 0 ||
+      Object.keys(liveReg.floors).length > 0
+    ) {
+      this.registries = liveReg;
+    } else if (!this.registriesFetched) {
+      this.registriesFetched = true;
+      fetchRegistriesFromHass(hass).then((fetched) => {
+        if (this.disposed) return;
+        if (Object.keys(fetched.areas).length > 0) {
+          this.registries = fetched;
+          this._applyModelToSceneAndUi();
+        }
+      });
+    }
     this.lastFetch = new Date();
     this.lastError = null;
 
@@ -373,6 +401,7 @@ class FunkyTownNativeRuntime {
       adminPersons: this.cfg.adminPersons,
       billingDay: this.cfg.billingDay,
       priceKwh: this.cfg.priceKwh,
+      registries: this.registries,
     });
 
     if (this.world.webglSupported) {

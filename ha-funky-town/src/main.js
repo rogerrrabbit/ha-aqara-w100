@@ -141,10 +141,14 @@ const hud = new HudController(hudRoot, {
     demoSim.setScenario(scenarioId);
     await refreshData(true);
   },
+  onFloorChange: (floorIdx) => {
+    if (houseMod) houseMod.setActiveFloor(floorIdx);
+  },
   onToggleCutaway: () => toggleCutaway(),
   onToggleFunky: () => {
     const playing = funkySynth.toggle();
     hud.setFunkyState(playing);
+    if (houseMod) houseMod.setFunkyMode(playing);
   },
   onResetView: () => {
     world.resetView();
@@ -171,6 +175,7 @@ function applyModelToSceneAndUi() {
     adminPersons: appCfg.adminPersons,
     billingDay: appCfg.billingDay,
     priceKwh: appCfg.priceKwh,
+    registries: appCfg.mode === 'demo' ? demoSim.getRegistries() : null,
   });
 
   if (world.webglSupported) {
@@ -270,7 +275,11 @@ window.addEventListener('keydown', (e) => {
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   if (e.key === 't' || e.key === 'T') toggleCutaway();
   else if (e.key === 'l' || e.key === 'L') hud.togglePins();
-  else if (e.key === 'm' || e.key === 'M') hud.setFunkyState(funkySynth.toggle());
+  else if (e.key === 'm' || e.key === 'M') {
+    const playing = funkySynth.toggle();
+    hud.setFunkyState(playing);
+    if (houseMod) houseMod.setFunkyMode(playing);
+  }
   else if (e.key === '0') world.resetView();
   else if (e.key === 'r' || e.key === 'R') refreshData(true);
   else if (e.key === 'Escape') inspector.close();

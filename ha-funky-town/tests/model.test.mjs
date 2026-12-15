@@ -8,11 +8,14 @@ import {
   airVerdict,
   frWeather,
   windFrench,
+  inferRoomKind,
 } from '../src/data/model.js';
 import { DemoSimulator, DEMO_SCENARIOS } from '../src/data/demoData.js';
 import { HaClient, computeHeosVolumeLevel } from '../src/data/haClient.js';
 import {
   extractStatesFromHass,
+  extractRegistriesFromHass,
+  fetchRegistriesFromHass,
   fetchHistoryFromHass,
   callServiceOnHass,
 } from '../src/data/hassAdapter.js';
@@ -355,4 +358,62 @@ test('hassAdapter reads hass.states, fetches history/statistics natively, and ca
     service: 'set_temperature',
     data: { entity_id: 'climate.salon_versatile', temperature: 21.5 },
   });
+});
+
+test('buildModel auto-generates multi-floor building from HA floors, areas, entities, and devices', async () => {
+  assert.equal(inferRoomKind('Salle de bain'), 'sdb');
+  assert.equal(inferRoomKind('Bureau', 'mdi:desk'), 'bureau');
+  assert.equal(inferRoomKind('Entrée'), 'entree');
+
+  const sim = new DemoSimulator('winter_morning');
+  const states = sim.getStates();
+  // Ouvrir la porte d'entrée pour vérifier doorsOpen et room.doorOpen
+  const frontDoor = states.find((s) => s.entity_id === 'binary_sensor.porte_entree');
+  frontDoor.state = 'on';
+
+  const m = buildModel(states, sim.getHist(), {
+    adminPersons: ['admin_ha'],
+    registries: sim.getRegistries(),
+  });
+
+  assert.equal(m.building.hasRegistry, true);
+  assert.equal(m.building.floors.length, 2);
+  assert.equal(m.building.floors[0].name, 'Rez-de-chaussée');
+  assert.equal(m.building.floors[0].level, 0);
+  assert.equal(m.building.floors[1].name, '1er étage');
+  assert.equal(m.building.floors[1].level, 1);
+  assert.equal(m.building.totalRooms, 6);
+
+  const entree = m.building.floors[0].rooms.find((r) => r.slug === 'entree');
+  assert.equal(entree.doorOpen, true);
+  assert.ok(m.doorsOpen.includes("Porte d'entrée"));
+
+  const bureau = m.building.floors[1].rooms.find((r) => r.slug === 'bureau');
+  assert.equal(bureau.kind, 'bureau');
+  assert.equal(bureau.lightsOn, true);
+  assert.ok(bureau.currentTemp > 15);
+
+  // Fallback WS quand hass.floors/areas sont absents
+  const mockHassEmpty = {
+    async callWS({ type }) {
+      if (type === 'config/floor_registry/list') {
+        return [{ floor_id: 'f0', name: 'RDC', level: 0 }, { floor_id: 'f1', name: 'Étage', level: 1 }];
+      }
+      if (type === 'config/area_registry/list') {
+        return [{ area_id: 'a1', name: 'Salon', floor_id: 'f0' }];
+      }
+      if (type === 'config/entity_registry/list') {
+        return [{ entity_id: 'light.salon', device_id: 'd1' }];
+      }
+      if (type === 'config/device_registry/list') {
+        return [{ id: 'd1', area_id: 'a1' }];
+      }
+      return [];
+    },
+  };
+  assert.deepEqual(extractRegistriesFromHass(mockHassEmpty).areas, {});
+  const fetched = await fetchRegistriesFromHass(mockHassEmpty);
+  assert.equal(Object.keys(fetched.floors).length, 2);
+  assert.equal(fetched.areas.a1.name, 'Salon');
+  assert.equal(fetched.devices.d1.area_id, 'a1');
 });

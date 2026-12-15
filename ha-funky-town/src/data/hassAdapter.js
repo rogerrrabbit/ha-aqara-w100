@@ -19,6 +19,77 @@ export function extractStatesFromHass(hass) {
   return Object.values(hass.states);
 }
 
+/**
+ * Lit les registres étages / pièces / entités / appareils exposés directement
+ * sur l'objet `hass` du frontend Home Assistant (HA 2024.4+).
+ */
+export function extractRegistriesFromHass(hass) {
+  if (!hass || typeof hass !== 'object') {
+    return { floors: {}, areas: {}, entities: {}, devices: {} };
+  }
+  return {
+    floors: hass.floors && typeof hass.floors === 'object' ? hass.floors : {},
+    areas: hass.areas && typeof hass.areas === 'object' ? hass.areas : {},
+    entities: hass.entities && typeof hass.entities === 'object' ? hass.entities : {},
+    devices: hass.devices && typeof hass.devices === 'object' ? hass.devices : {},
+  };
+}
+
+function indexByKey(list, key) {
+  const out = {};
+  if (!Array.isArray(list)) return out;
+  for (const item of list) {
+    if (item && item[key]) out[item[key]] = item;
+  }
+  return out;
+}
+
+/**
+ * Fallback WebSocket si `hass.floors` ou `hass.areas` n'est pas encore peuplé.
+ */
+export async function fetchRegistriesFromHass(hass) {
+  const base = extractRegistriesFromHass(hass);
+  const hasAreas = Object.keys(base.areas).length > 0;
+  const hasFloors = Object.keys(base.floors).length > 0;
+  if (hasAreas && hasFloors) return base;
+  if (!hass || typeof hass.callWS !== 'function') return base;
+
+  const next = { ...base };
+  try {
+    if (!hasFloors) {
+      const fl = await hass.callWS({ type: 'config/floor_registry/list' });
+      next.floors = indexByKey(fl, 'floor_id');
+    }
+  } catch {
+    // Certains HA plus anciens n'ont pas de floor_registry
+  }
+  try {
+    if (!hasAreas) {
+      const ar = await hass.callWS({ type: 'config/area_registry/list' });
+      next.areas = indexByKey(ar, 'area_id');
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (Object.keys(next.entities).length === 0) {
+      const en = await hass.callWS({ type: 'config/entity_registry/list' });
+      next.entities = indexByKey(en, 'entity_id');
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (Object.keys(next.devices).length === 0) {
+      const dv = await hass.callWS({ type: 'config/device_registry/list' });
+      next.devices = indexByKey(dv, 'id');
+    }
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
 export function collectHistoryEntityIds(states) {
   const ids = ['sensor.zlinky_tic_ccasn', 'sensor.zlinky_tic_east'];
   for (const slug of ['salon', 'cuisine', 'chambre']) {

@@ -1,7 +1,7 @@
 """Constants for the La Domaniale — Funky Town Home Assistant integration."""
 
 DOMAIN = "funky_town"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 PANEL_URL_PATH = "funky-town"
 STATIC_URL_PATH = "/funky_town_static"

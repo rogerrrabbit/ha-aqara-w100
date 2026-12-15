@@ -367,6 +367,10 @@ export class InspectorPanel {
             <span>Fenêtres ouvertes</span>
             <span class="${m.windowsOpen.length ? 'text-alert' : 'text-ok'}">${m.windowsOpen.length ? esc(m.windowsOpen.join(', ')) : 'Toutes fermées'}</span>
           </div>
+          <div class="kv-row">
+            <span>Portes ouvertes</span>
+            <span class="${m.doorsOpen?.length ? 'text-alert' : 'text-ok'}">${m.doorsOpen?.length ? esc(m.doorsOpen.join(', ')) : 'Toutes fermées'}</span>
+          </div>
         </section>
         <section class="panel-block">
           <h3>Lecteurs Médias (${m.mediaPlaying} en lecture)</h3>
@@ -375,63 +379,86 @@ export class InspectorPanel {
       `;
     }
 
-    // Onglet Pièces & Chauffage
-    const zonesHtml = m.zones
-      .map((z) => {
-        const selected = this.roomSlug === z.slug;
-        const marks = z.comfortMarks
-          .map((mk) => `<span class="pill warn">${esc(mk.label)}</span>`)
-          .join('');
-        const radsHtml = z.radiators
-          .map(
-            (r) => `
-          <div class="rad-row">
-            <span>${esc(r.name)}</span>
-            <span class="rad-right">
-              <span class="mono">${r.powerW !== null ? `${Math.round(r.powerW)} W` : '—'}</span>
-              <button type="button" class="toggle-chip ${r.on ? 'on' : ''}" data-action="switch-toggle" data-eid="${esc(r.sw)}" data-label="${esc(r.name)}">
-                ${r.on ? 'ON' : 'OFF'}
-              </button>
-            </span>
-          </div>`
-          )
-          .join('');
+    // Onglet Pièces & Chauffage (groupé par étage si l'immeuble a plusieurs étages)
+    const floors = m.building?.floors?.length
+      ? m.building.floors
+      : [{ floorId: 'rdc', name: 'Rez-de-chaussée', level: 0, rooms: m.zones }];
+    const showFloorHeaders = floors.length > 1;
 
-        return `
-        <div class="zone-card ${selected ? 'selected' : ''}" id="zone-card-${esc(z.slug)}">
-          <div class="zone-head" data-action="select-room" data-room="${esc(z.slug)}">
-            <div>
-              <strong>${esc(z.name)}</strong>
-              ${z.heating ? '<span class="pill heat">● Chauffe</span>' : ''}
-              ${z.windowOpen ? '<span class="pill alert">Fenêtre ouverte</span>' : ''}
-              ${marks}
-            </div>
-            <div class="zone-metrics mono">
-              ${fmt(z.currentTemp, 1, '°C')} · ${fmt(z.humidityVal, 0, '%')}
-            </div>
+    const renderRoomCard = (z) => {
+      const selected = this.roomSlug === z.slug;
+      const marks = (z.comfortMarks || [])
+        .map((mk) => `<span class="pill warn">${esc(mk.label)}</span>`)
+        .join('');
+      const radsHtml = (z.radiators || [])
+        .map(
+          (r) => `
+        <div class="rad-row">
+          <span>${esc(r.name)}</span>
+          <span class="rad-right">
+            <span class="mono">${r.powerW !== null ? `${Math.round(r.powerW)} W` : '—'}</span>
+            <button type="button" class="toggle-chip ${r.on ? 'on' : ''}" data-action="switch-toggle" data-eid="${esc(r.sw)}" data-label="${esc(r.name)}">
+              ${r.on ? 'ON' : 'OFF'}
+            </button>
+          </span>
+        </div>`
+        )
+        .join('');
+
+      const metricParts = [];
+      if (z.currentTemp !== null && z.currentTemp !== undefined) {
+        metricParts.push(fmt(z.currentTemp, 1, '°C'));
+      }
+      if (z.humidityVal !== null && z.humidityVal !== undefined) {
+        metricParts.push(fmt(z.humidityVal, 0, '%'));
+      }
+      const metricsTxt = metricParts.length ? metricParts.join(' · ') : '—';
+
+      return `
+      <div class="zone-card ${selected ? 'selected' : ''}" id="zone-card-${esc(z.slug)}">
+        <div class="zone-head" data-action="select-room" data-room="${esc(z.slug)}">
+          <div>
+            <strong>${esc(z.name)}</strong>
+            ${z.heating ? '<span class="pill heat">● Chauffe</span>' : ''}
+            ${z.lightsOn ? '<span class="pill ok">☀ Lumière</span>' : ''}
+            ${z.windowOpen ? '<span class="pill alert">Fenêtre ouverte</span>' : ''}
+            ${z.doorOpen ? '<span class="pill alert">Porte ouverte</span>' : ''}
+            ${marks}
           </div>
+          <div class="zone-metrics mono">
+            ${metricsTxt}
+          </div>
+        </div>
 
-          ${
-            z.vtherm
-              ? `<div class="thermostat-bar">
-                  <button type="button" class="toggle-chip ${z.hvacMode === 'heat' ? 'on' : ''}"
-                    data-action="hvac-toggle" data-eid="${esc(z.vtherm)}" data-mode="${esc(z.hvacMode)}">
-                    ${z.hvacMode === 'heat' ? 'Chauffe' : 'Arrêt'}
-                  </button>
-                  <div class="stepper">
-                    <button type="button" class="step-btn" data-action="temp-step" data-eid="${esc(z.vtherm)}"
-                      data-cur="${z.targetTemp ?? 19}" data-step="${z.step}" data-min="${z.minTemp}" data-max="${z.maxTemp}" data-dir="-1">−</button>
-                    <span class="mono target-val">${fmt(z.targetTemp, 1, '°C')}</span>
-                    <button type="button" class="step-btn" data-action="temp-step" data-eid="${esc(z.vtherm)}"
-                      data-cur="${z.targetTemp ?? 19}" data-step="${z.step}" data-min="${z.minTemp}" data-max="${z.maxTemp}" data-dir="1">+</button>
-                  </div>
-                  <span class="tiny-meta">${z.todayKwh !== null ? `${z.todayKwh.toFixed(1)} kWh auj.` : ''}</span>
-                </div>`
-              : ''
-          }
+        ${
+          z.vtherm
+            ? `<div class="thermostat-bar">
+                <button type="button" class="toggle-chip ${z.hvacMode === 'heat' ? 'on' : ''}"
+                  data-action="hvac-toggle" data-eid="${esc(z.vtherm)}" data-mode="${esc(z.hvacMode)}">
+                  ${z.hvacMode === 'heat' ? 'Chauffe' : 'Arrêt'}
+                </button>
+                <div class="stepper">
+                  <button type="button" class="step-btn" data-action="temp-step" data-eid="${esc(z.vtherm)}"
+                    data-cur="${z.targetTemp ?? 19}" data-step="${z.step}" data-min="${z.minTemp}" data-max="${z.maxTemp}" data-dir="-1">−</button>
+                  <span class="mono target-val">${fmt(z.targetTemp, 1, '°C')}</span>
+                  <button type="button" class="step-btn" data-action="temp-step" data-eid="${esc(z.vtherm)}"
+                    data-cur="${z.targetTemp ?? 19}" data-step="${z.step}" data-min="${z.minTemp}" data-max="${z.maxTemp}" data-dir="1">+</button>
+                </div>
+                <span class="tiny-meta">${z.todayKwh !== null && z.todayKwh !== undefined ? `${z.todayKwh.toFixed(1)} kWh auj.` : ''}</span>
+              </div>`
+            : ''
+        }
 
-          ${radsHtml}
-        </div>`;
+        ${radsHtml}
+      </div>`;
+    };
+
+    const zonesHtml = floors
+      .map((fl) => {
+        const header = showFloorHeaders
+          ? `<div class="floor-section-title">${esc(fl.name)} (${fl.rooms.length} pièce${fl.rooms.length > 1 ? 's' : ''})</div>`
+          : '';
+        return `${header}${fl.rooms.map(renderRoomCard).join('')}`;
       })
       .join('');
 
