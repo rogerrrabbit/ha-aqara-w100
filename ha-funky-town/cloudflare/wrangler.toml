@@ -1,0 +1,10 @@
+name = "ha-funky-town-router"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+PAGES_ORIGIN = "ha-funky-town.pages.dev"
+
+[[routes]]
+pattern = "ha.ladomaniale.ovh/funky-town*"
+zone_name = "ladomaniale.ovh"

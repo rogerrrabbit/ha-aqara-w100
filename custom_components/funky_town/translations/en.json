@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "La Domaniale — Funky Town",
+        "description": "Adds the 3D isometric cel-shaded diorama to the sidebar and registers the custom:funky-town-card Lovelace card (no token required).",
+        "data": {
+          "sidebar_title": "Sidebar title",
+          "sidebar_icon": "MDI icon",
+          "billing_day": "Contract billing day (1–28)",
+          "price_kwh": "Price per kWh in € (0 to hide cost)",
+          "admin_persons": "Ignored admin accounts (comma-separated)",
+          "history_secs": "History refresh interval (seconds)",
+          "require_admin": "Restrict panel to administrators"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Funky Town is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options — La Domaniale Funky Town",
+        "description": "Update sidebar appearance and billing settings.",
+        "data": {
+          "sidebar_title": "Sidebar title",
+          "sidebar_icon": "MDI icon",
+          "billing_day": "Contract billing day (1–28)",
+          "price_kwh": "Price per kWh in € (0 to hide cost)",
+          "admin_persons": "Ignored admin accounts (comma-separated)",
+          "history_secs": "History refresh interval (seconds)",
+          "require_admin": "Restrict panel to administrators"
+        }
+      }
+    }
+  }
+}

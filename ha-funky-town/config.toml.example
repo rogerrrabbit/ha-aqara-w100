@@ -1,0 +1,11 @@
+# Configuration Home Assistant pour ha-funky-town
+# Si absent, ha-funky-town tente automatiquement ../ha-tui/config.toml,
+# puis bascule en mode Démo interactif si aucune instance n'est configurée.
+
+# url = "http://192.168.1.10:8123"
+# token = "eyJ..."
+# admin_persons = []
+poll_secs = 5
+history_secs = 600
+billing_day = 10    # jour du renouvellement du contrat (période de facturation)
+# price_kwh = 0.25  # €/kWh TTC du contrat (sinon aucun coût affiché)

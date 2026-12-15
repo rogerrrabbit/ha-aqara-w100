@@ -1,0 +1,4 @@
+node_modules/
+dist/
+config.toml
+.DS_Store

@@ -1,0 +1,39 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "La Domaniale — Funky Town",
+        "description": "Ajoute le diorama 3D isométrique cel-shaded dans la barre latérale et enregistre la carte Lovelace custom:funky-town-card (aucun jeton requis).",
+        "data": {
+          "sidebar_title": "Titre dans la barre latérale",
+          "sidebar_icon": "Icône MDI",
+          "billing_day": "Jour de renouvellement du contrat (1–28)",
+          "price_kwh": "Prix du kWh TTC en € (0 pour masquer le coût)",
+          "admin_persons": "Comptes admin ignorés (séparés par des virgules)",
+          "history_secs": "Intervalle de rafraîchissement de l'historique (secondes)",
+          "require_admin": "Réserver le panneau aux administrateurs"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Funky Town est déjà configuré."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options — La Domaniale Funky Town",
+        "description": "Modifier l'apparence du panneau et les paramètres de facturation.",
+        "data": {
+          "sidebar_title": "Titre dans la barre latérale",
+          "sidebar_icon": "Icône MDI",
+          "billing_day": "Jour de renouvellement du contrat (1–28)",
+          "price_kwh": "Prix du kWh TTC en € (0 pour masquer le coût)",
+          "admin_persons": "Comptes admin ignorés (séparés par des virgules)",
+          "history_secs": "Intervalle de rafraîchissement de l'historique (secondes)",
+          "require_admin": "Réserver le panneau aux administrateurs"
+        }
+      }
+    }
+  }
+}
